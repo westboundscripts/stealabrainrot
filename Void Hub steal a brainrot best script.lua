@@ -1,5 +1,10 @@
 -- ============================================================
--- VOID HUB | Steal a Brainrot — v2.0 (Base Fix + Red Highlight + Auto Steal)
+-- VOID HUB | Steal a Brainrot — v3.0 (Correções Finais)
+-- + Anti-Kicks originais (Anti Kick, Best, Best Best, Best Best Best)
+-- + Base detection por OwnerId (Steal a Brainrot real)
+-- + Auto Steal com Noclip + TP para base
+-- + Highlight vermelho SÓ nos brainrots
+-- + Anti-Input ajustado (sem interferir com Fly/Speed)
 -- ============================================================
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -118,8 +123,10 @@ local State = {
     ShutdownThread = nil, ShutdownActive = false,
     MyBase = nil, MyBaseCFrame = nil,
     AK = {
-        Classic = false, Shield = false, Guard = false, Fortress = false,
-        Block = false, Wall = false, Barrier = false, Armor = false, Ultimate = false,
+        AntiKick = false,
+        BestAntiKick = false,
+        BestBestAntiKick = false,
+        BestBestBestAntiKick = false,
         HookedNamecall = false, HookedShutdown = false, HookedClearAll = false,
         HookedNetworkClient = false, HookedPlayerKick = false, HookedHttp = false,
     },
@@ -149,28 +156,19 @@ local function ensureCameraOnHumanoid(hum)
 end
 
 -- ============================================================
--- PLAYER BASE DETECTION (ROBUST)
+-- PLAYER BASE DETECTION (ROBUSTA - OwnerId + Pastas)
 -- ============================================================
 local function getPlayerBase()
-    -- 1. Pastas comuns
+    -- 1. Procura em pastas comuns (Bases, Plots, BasePlots)
     for _, folderName in ipairs({"Bases", "Plots", "BasePlots"}) do
         local folder = Workspace:FindFirstChild(folderName)
         if folder then
-            -- Tenta pelo nome do jogador
-            local base = folder:FindFirstChild(LocalPlayer.Name)
-            if base then return base end
-            base = folder:FindFirstChild(LocalPlayer.Name .. "'s Base")
-            if base then return base end
-            base = folder:FindFirstChild(LocalPlayer.Name .. " Base")
-            if base then return base end
-            -- Tenta por OwnerId attribute
             for _, child in ipairs(folder:GetChildren()) do
+                -- Verifica pelo atributo OwnerId (método mais confiável)
                 if child:GetAttribute("OwnerId") == LocalPlayer.UserId then
                     return child
                 end
-            end
-            -- Tenta por um BoolValue "YourBase"
-            for _, child in ipairs(folder:GetChildren()) do
+                -- Verifica por BoolValue "YourBase"
                 local yourBase = child:FindFirstChild("YourBase", true)
                 if yourBase and yourBase:IsA("BoolValue") and yourBase.Value then
                     return child
@@ -178,50 +176,42 @@ local function getPlayerBase()
             end
         end
     end
-    -- 2. Direto no Workspace por nome
-    local base = Workspace:FindFirstChild(LocalPlayer.Name .. "'s Base")
-    if base then return base end
-    base = Workspace:FindFirstChild(LocalPlayer.Name .. " Base")
-    if base then return base end
-    -- 3. Qualquer modelo no Workspace com OwnerId == LocalPlayer.UserId
+    -- 2. Procura diretamente no Workspace por atributo OwnerId
     for _, obj in ipairs(Workspace:GetChildren()) do
         if obj:GetAttribute("OwnerId") == LocalPlayer.UserId then
             return obj
         end
     end
+    -- 3. Fallback: procura por nome do jogador
+    local base = Workspace:FindFirstChild(LocalPlayer.Name .. "'s Base")
+    if base then return base end
+    base = Workspace:FindFirstChild(LocalPlayer.Name .. " Base")
+    if base then return base end
     return nil
 end
 
 local function getBaseSpawnCFrame(base)
     if not base then return nil end
-    -- SpawnLocation dentro da base
     local spawn = base:FindFirstChildWhichIsA("SpawnLocation", true)
     if spawn then return spawn.CFrame + Vector3.new(0, 5, 0) end
-    -- Se a base for uma BasePart
     if base:IsA("BasePart") then return base.CFrame + Vector3.new(0, 5, 0) end
-    -- Se for Model com PrimaryPart
     if base:IsA("Model") and base.PrimaryPart then
         return base.PrimaryPart.CFrame + Vector3.new(0, 5, 0)
     end
-    -- Fallback: root da base
     local root = getRoot(base)
     if root then return root.CFrame + Vector3.new(0, 5, 0) end
     return nil
 end
 
 -- ============================================================
--- BRAINROT DETECTION (ROBUST)
+-- BRAINROT DETECTION (SÓ MODELOS COM PROXIMITYPROMPT)
 -- ============================================================
 local function isBrainrotModel(obj)
     if not obj or not obj:IsA("Model") then return false end
-    -- Tem ProximityPrompt (para roubar)
+    -- Brainrot real tem ProximityPrompt para roubar
     if obj:FindFirstChildWhichIsA("ProximityPrompt", true) then return true end
-    -- Tem atributo OwnerId (itens de jogador)
+    -- Ou tem atributo OwnerId (itens de jogador)
     if obj:GetAttribute("OwnerId") ~= nil then return true end
-    -- Tem filho chamado "Brainrot"
-    if obj:FindFirstChild("Brainrot", true) then return true end
-    -- Nome contém "Brainrot"
-    if obj.Name:lower():find("brainrot") then return true end
     return false
 end
 
@@ -234,7 +224,7 @@ local function getAllBrainrots()
             table.insert(result, {model = model})
         end
     end
-    -- 1. Varre pastas de bases/plots
+    -- Varre pastas de bases/plots
     for _, folderName in ipairs({"Bases", "Plots", "BasePlots"}) do
         local folder = Workspace:FindFirstChild(folderName)
         if folder then
@@ -243,19 +233,9 @@ local function getAllBrainrots()
             end
         end
     end
-    -- 2. Varre o Workspace inteiro
+    -- Varre o Workspace inteiro (fallback)
     for _, descendant in ipairs(Workspace:GetDescendants()) do
         if isBrainrotModel(descendant) then add(descendant) end
-    end
-    -- 3. Pastas específicas do jogo (Game.Brainrots)
-    local gameFolder = Workspace:FindFirstChild("Game")
-    if gameFolder then
-        local br = gameFolder:FindFirstChild("Brainrots")
-        if br then
-            for _, child in ipairs(br:GetChildren()) do
-                if isBrainrotModel(child) then add(child) end
-            end
-        end
     end
     return result
 end
@@ -266,7 +246,7 @@ local function getBrainrotPrompt(model)
 end
 
 -- ============================================================
--- BRAINROT HIGHLIGHT (RED — realce no modelo)
+-- BRAINROT HIGHLIGHT (VERMELHO SÓ NOS BRAINROTS)
 -- ============================================================
 local function clearBrainrotHighlights()
     for model, hl in pairs(State.BrainrotHighlights) do
@@ -309,7 +289,7 @@ local function updateBrainrotHighlights()
 end
 
 -- ============================================================
--- AUTO STEAL + TP PARA BASE (COM NOCLIP PARA NÃO MORRER)
+-- AUTO STEAL + TP PARA BASE (COM NOCLIP)
 -- ============================================================
 local function getBaseCFrameSafe()
     local base = getPlayerBase()
@@ -317,7 +297,6 @@ local function getBaseCFrameSafe()
         local cf = getBaseSpawnCFrame(base)
         if cf then return cf end
     end
-    -- Fallback: usar SpawnLocation do jogo
     local spawn = Workspace:FindFirstChildWhichIsA("SpawnLocation", true)
     if spawn then return spawn.CFrame + Vector3.new(0, 5, 0) end
     return nil
@@ -347,10 +326,11 @@ local function stealBrainrot(entry)
     end)
     task.wait(0.1)
 
-    -- Dispara o prompt instantaneamente
+    -- Dispara o prompt instantaneamente (HoldDuration = 0)
     pcall(function()
+        prompt.Enabled = true
         prompt.HoldDuration = 0
-        fireproximityprompt(prompt)
+        fireproximityprompt(prompt, 0, false)
     end)
 
     task.wait(Config.AutoStealDelay or 0.3)
@@ -843,34 +823,34 @@ installNamecallHook = function()
 end
 
 -- ============================================================
--- 9 ANTI-KICKS
+-- ANTI-KICKS ORIGINAIS (4 níveis)
 -- ============================================================
 local AK = State.AK
 local function akBlockKick()
-    return AK.Classic or AK.Shield or AK.Guard or AK.Fortress
-        or AK.Block or AK.Wall or AK.Barrier or AK.Armor or AK.Ultimate
+    return AK.AntiKick or AK.BestAntiKick or AK.BestBestAntiKick or AK.BestBestBestAntiKick
 end
 local function akBlockDisconnect()
-    return AK.Block or AK.Wall or AK.Barrier or AK.Armor or AK.Ultimate or AK.Guard or AK.Fortress
+    return AK.BestAntiKick or AK.BestBestAntiKick or AK.BestBestBestAntiKick
 end
 local function akBlockRemotes()
-    return AK.Wall or AK.Barrier or AK.Armor or AK.Ultimate or AK.Guard or AK.Fortress
+    return AK.BestBestAntiKick or AK.BestBestBestAntiKick
 end
 local function akBlockShutdown()
-    return AK.Barrier or AK.Armor or AK.Ultimate or AK.Shield or AK.Guard or AK.Fortress
+    return AK.BestAntiKick or AK.BestBestAntiKick or AK.BestBestBestAntiKick
 end
 local function akBlockClearAll()
-    return AK.Barrier or AK.Armor or AK.Ultimate or AK.Shield or AK.Guard or AK.Fortress
+    return AK.BestAntiKick or AK.BestBestAntiKick or AK.BestBestBestAntiKick
 end
 local function akBlockNetworkClient()
-    return AK.Armor or AK.Ultimate or AK.Guard or AK.Fortress
+    return AK.BestBestAntiKick or AK.BestBestBestAntiKick
 end
 local function akBlockPlayerKick()
-    return AK.Armor or AK.Ultimate
+    return AK.BestBestBestAntiKick
 end
 local function akBlockHttp()
-    return AK.Ultimate
+    return AK.BestBestBestAntiKick
 end
+
 local function installAKNamecall()
     if AK.HookedNamecall then return end
     AK.HookedNamecall = true
@@ -902,6 +882,7 @@ local function installAKNamecall()
         setreadonly(mt, true)
     end)
 end
+
 local function installAKShutdown()
     if AK.HookedShutdown then return end
     AK.HookedShutdown = true
@@ -940,6 +921,7 @@ local function installAKHttp()
         if hookfunction and hs and hs.GetInternal then hookfunction(hs.GetInternal, function() return nil end) end
     end)
 end
+
 local function applyAKHooks()
     installAKNamecall()
     if akBlockShutdown() then installAKShutdown() end
@@ -948,22 +930,38 @@ local function applyAKHooks()
     if akBlockPlayerKick() then installAKPlayerKick() end
     if akBlockHttp() then installAKHttp() end
 end
-local function setAntiKickClassic(state) AK.Classic = state; if state then applyAKHooks(); Library:Notify("Anti Kick on", 2) else Library:Notify("Anti Kick off", 2) end end
-local function setKickShield(state) AK.Shield = state; if state then applyAKHooks(); Library:Notify("Kick Shield on", 2) else Library:Notify("Kick Shield off", 2) end end
-local function setKickGuard(state) AK.Guard = state; if state then applyAKHooks(); Library:Notify("Kick Guard on", 2) else Library:Notify("Kick Guard off", 2) end end
-local function setKickFortress(state)
-    AK.Fortress = state
-    if state then applyAKHooks(); Config.AntiInput = true; if setAntiInput then setAntiInput(true) end; Library:Notify("Kick Fortress on", 2)
-    else Config.AntiInput = false; if setAntiInput then setAntiInput(false) end; Library:Notify("Kick Fortress off", 2) end
+
+local function setAntiKick(state)
+    AK.AntiKick = state
+    if state then applyAKHooks(); Library:Notify("Anti Kick on", 2)
+    else Library:Notify("Anti Kick off", 2) end
 end
-local function setKickBlock(state) AK.Block = state; if state then applyAKHooks(); Library:Notify("Kick Block on", 2) else Library:Notify("Kick Block off", 2) end end
-local function setKickWall(state) AK.Wall = state; if state then applyAKHooks(); Library:Notify("Kick Wall on", 2) else Library:Notify("Kick Wall off", 2) end end
-local function setKickBarrier(state) AK.Barrier = state; if state then applyAKHooks(); Library:Notify("Kick Barrier on", 2) else Library:Notify("Kick Barrier off", 2) end end
-local function setKickArmor(state) AK.Armor = state; if state then applyAKHooks(); Library:Notify("Kick Armor on", 2) else Library:Notify("Kick Armor off", 2) end end
-local function setKickUltimate(state) AK.Ultimate = state; if state then applyAKHooks(); Library:Notify("Kick Ultimate on", 2) else Library:Notify("Kick Ultimate off", 2) end end
+local function setBestAntiKick(state)
+    AK.BestAntiKick = state
+    if state then applyAKHooks(); Library:Notify("Best Anti-Kick on", 2)
+    else Library:Notify("Best Anti-Kick off", 2) end
+end
+local function setBestBestAntiKick(state)
+    AK.BestBestAntiKick = state
+    if state then applyAKHooks(); Library:Notify("Best Best Anti-Kick on", 2)
+    else Library:Notify("Best Best Anti-Kick off", 2) end
+end
+local function setBestBestBestAntiKick(state)
+    AK.BestBestBestAntiKick = state
+    if state then
+        applyAKHooks()
+        Config.AntiInput = true
+        if setAntiInput then setAntiInput(true) end
+        Library:Notify("Best Best Best Anti-Kick on", 2)
+    else
+        Config.AntiInput = false
+        if setAntiInput then setAntiInput(false) end
+        Library:Notify("Best Best Best Anti-Kick off", 2)
+    end
+end
 
 -- ============================================================
--- ANTI INPUT v3
+-- ANTI INPUT v3 (AJUSTADO - NÃO INTERFERE COM FLY/SPEED)
 -- ============================================================
 AntiInput = { Enabled = false, OldNewIndex = nil, Hooked = false }
 local function destroyCharacterMovers(char)
@@ -1006,13 +1004,17 @@ installAntiInputHooks = function()
                     if (key == "CFrame" or key == "Position") and self:IsA("BasePart")
                         and self:IsDescendantOf(LocalPlayer.Character)
                     then
+                        -- Libera se Fly/Speed/DoubleJump ativos
                         if Config.SpeedEnabled or Config.FlyEnabled or Config.DoubleJump then
                             return AntiInput.OldNewIndex(self, key, value)
                         end
+                        -- Libera se Teleporting/ManualReset
                         if State.ManualReset or State.Teleporting then
                             return AntiInput.OldNewIndex(self, key, value)
                         end
+                        -- Libera durante período de graça
                         if tick() < State.SpawnGraceUntil then return AntiInput.OldNewIndex(self, key, value) end
+                        -- Bloqueia CFrame/Position com distância > 3 studs (anti-teleporte externo)
                         if typeof(value) == "CFrame" or typeof(value) == "Vector3" then
                             local pos = (typeof(value) == "CFrame") and value.Position or value
                             local dist = (pos - self.Position).Magnitude
@@ -1059,11 +1061,16 @@ RunService.Heartbeat:Connect(function(dt)
     if not root or not root.Parent then return end
     local hum = char:FindFirstChildOfClass("Humanoid")
     if hum and hum.Health <= 0 then return end
+
+    -- NÃO interfere se Fly/Speed/DoubleJump ativos
     if Config.SpeedEnabled or Config.FlyEnabled or Config.DoubleJump then
-        State.LastSafePosition = root.Position; return
+        State.LastSafePosition = root.Position
+        return
     end
+
     if tick() < State.SpawnGraceUntil then State.LastSafePosition = root.Position; return end
     if State.Teleporting or State.ManualReset then State.LastSafePosition = root.Position; return end
+
     if State.LastSafePosition then
         local dist = (root.Position - State.LastSafePosition).Magnitude
         local frameRatio = math.clamp(dt / (1/60), 0.5, 3)
@@ -1107,7 +1114,7 @@ pcall(function()
 end)
 
 -- ============================================================
--- FLY
+-- FLY (ADAPTADO)
 -- ============================================================
 local FlyKeys = {W=false, A=false, S=false, D=false, E=false, Shift=false, Space=false}
 local function destroyFlyGround()
@@ -1664,19 +1671,12 @@ SRight:AddButton({
 })
 SRight:AddButton({Text = "Parar TP", Func = function() stopTeleport(); Library:Notify("TP stopped", 2) end})
 
--- TAB ANTI KICKS
-local AKLeft1 = Tabs.AntiKicks:AddLeftGroupbox("Anti-Kick")
-AKLeft1:AddToggle("AntiKickClassic", {Text = "Anti Kick", Default = false, Callback = function(v) setAntiKickClassic(v) end})
-AKLeft1:AddToggle("KickShield", {Text = "Kick Shield", Default = false, Callback = function(v) setKickShield(v) end})
-AKLeft1:AddToggle("KickGuard", {Text = "Kick Guard", Default = false, Callback = function(v) setKickGuard(v) end})
-AKLeft1:AddToggle("KickFortress", {Text = "Kick Fortress", Default = false, Callback = function(v) setKickFortress(v) end})
-AKLeft1:AddToggle("KickBlock", {Text = "Kick Block", Default = false, Callback = function(v) setKickBlock(v) end})
-
-local AKLeft2 = Tabs.AntiKicks:AddLeftGroupbox("Anti-Kick Advanced")
-AKLeft2:AddToggle("KickWall", {Text = "Kick Wall", Default = false, Callback = function(v) setKickWall(v) end})
-AKLeft2:AddToggle("KickBarrier", {Text = "Kick Barrier", Default = false, Callback = function(v) setKickBarrier(v) end})
-AKLeft2:AddToggle("KickArmor", {Text = "Kick Armor", Default = false, Callback = function(v) setKickArmor(v) end})
-AKLeft2:AddToggle("KickUltimate", {Text = "Kick Ultimate", Default = false, Callback = function(v) setKickUltimate(v) end})
+-- TAB ANTI KICKS (NOMES ORIGINAIS)
+local AKLeft = Tabs.AntiKicks:AddLeftGroupbox("Anti-Kick")
+AKLeft:AddToggle("AntiKick", {Text = "Anti Kick", Default = false, Callback = function(v) setAntiKick(v) end})
+AKLeft:AddToggle("BestAntiKick", {Text = "Best Anti Kick", Default = false, Callback = function(v) setBestAntiKick(v) end})
+AKLeft:AddToggle("BestBestAntiKick", {Text = "Best Best Anti Kick", Default = false, Callback = function(v) setBestBestAntiKick(v) end})
+AKLeft:AddToggle("BestBestBestAntiKick", {Text = "Best Best Best Anti Kick", Default = false, Callback = function(v) setBestBestBestAntiKick(v) end})
 
 local AKRight = Tabs.AntiKicks:AddRightGroupbox("Anti Input")
 AKRight:AddToggle("AntiInput", {Text = "Anti Input v3", Default = false, Callback = function(v) setAntiInput(v) end})
@@ -1685,4 +1685,4 @@ AKRight:AddToggle("AntiInput", {Text = "Anti Input v3", Default = false, Callbac
 -- FINALIZAÇÃO
 -- ============================================================
 task.spawn(function() while not State.ScriptClosed do task.wait(1) end end)
-Library:Notify("Void Hub v2.0 | Steal a Brainrot carregado!", 6)
+Library:Notify("Void Hub v3.0 | Steal a Brainrot carregado!", 6)
